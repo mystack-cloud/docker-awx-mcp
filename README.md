@@ -1,6 +1,6 @@
-# docker-awx-mcp
-
 [![Build and Publish](https://github.com/mystack-cloud/docker-awx-mcp/actions/workflows/build-and-publish.yml/badge.svg)](https://github.com/mystack-cloud/docker-awx-mcp/actions/workflows/build-and-publish.yml) [![Release](https://img.shields.io/github/v/release/mystack-cloud/docker-awx-mcp?logo=github&label=release&cacheSeconds=3600)](https://github.com/mystack-cloud/docker-awx-mcp/releases/latest)
+
+# AWX MCP SERVER
 
 Docker image wrapping [`awx-mcp-server`](https://github.com/SurgeX-Labs/awx-mcp-server) for inspecting and operating AWX / Ansible Automation Platform from MCP clients (Cursor, Claude, etc.).
 
@@ -28,6 +28,16 @@ Default policy: AWX **read/inspect** tools + **`awx_project_update`** (SCM sync)
 \* When `require_api_key: true` in the policy file.
 
 `X-AWX-*` client override headers are stripped when `deny_awx_client_overrides: true` (default). Non-MCP `/api/*` HTTP surfaces are blocked.
+
+### `awx_project_set_branch` (opt-in, restricted mode only)
+
+Upstream `awx_project_update` only syncs the project's current ref. This image adds `awx_project_set_branch(project_id, scm_branch)`, which PATCHes the project's `scm_branch` (branch, tag or commit; empty string resets to the default). It does not sync; call `awx_project_update` afterwards. The AWX user (`AWX_USERNAME` / `AWX_TOKEN`) needs the project **Admin** role, otherwise AWX answers 403. It is hidden and denied by default; enable it with:
+
+```yaml
+extra_allowed_tools:
+  - awx_project_update
+  - awx_project_set_branch
+```
 
 Policy schema (see `policy.default.yaml`):
 
