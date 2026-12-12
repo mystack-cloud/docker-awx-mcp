@@ -10,6 +10,12 @@ from datetime import datetime, timezone
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from restricted.extra_tools import (
+    SET_BRANCH_TOOL,
+    SET_BRANCH_TOOL_NAME,
+    set_project_branch,
+    validate_set_branch_args,
+)
 from restricted.mcp_compat import empty_resources_list_response, sanitize_tools_list_result
 from restricted.policy import McpPolicy, is_awx_override_header, load_policy
 
@@ -48,6 +54,8 @@ def _filter_tools_list_result(payload: dict[str, Any], policy: McpPolicy) -> dic
     tools = result.get("tools")
     if not isinstance(tools, list):
         return payload
+    if not any(t.get("name") == SET_BRANCH_TOOL_NAME for t in tools):
+        tools = [*tools, SET_BRANCH_TOOL]
     filtered = policy.filter_tool_list(tools)
     new_payload = dict(payload)
     new_result = dict(result)
@@ -64,6 +72,27 @@ async def _read_json_body(request: Request) -> tuple[bytes, Optional[dict[str, A
         return body, json.loads(body.decode("utf-8"))
     except Exception:
         return body, None
+
+
+async def _handle_set_branch(message: dict[str, Any]) -> JSONResponse:
+    """Serve awx_project_set_branch locally (upstream has no such tool)."""
+    args = (message.get("params") or {}).get("arguments")
+    project_id, branch, error = validate_set_branch_args(args)
+    ok = False
+    if error is None:
+        try:
+            ok, text = await set_project_branch(project_id, branch)  # type: ignore[arg-type]
+        except Exception as exc:  # network/TLS errors
+            text = f"Request to AWX failed: {exc}"
+    else:
+        text = error
+    return JSONResponse(
+        content={
+            "jsonrpc": "2.0",
+            "id": message.get("id"),
+            "result": {"content": [{"type": "text", "text": text}], "isError": not ok},
+        }
+    )
 
 
 def install_restricted_middleware(app: Any, policy: McpPolicy, static_api_key: Optional[str]) -> None:
@@ -126,6 +155,13 @@ def install_restricted_middleware(app: Any, policy: McpPolicy, static_api_key: O
 
             if isinstance(message, dict) and message.get("method") == "resources/list":
                 return JSONResponse(content=empty_resources_list_response(message.get("id")))
+
+            if (
+                isinstance(message, dict)
+                and message.get("method") == "tools/call"
+                and (message.get("params") or {}).get("name") == SET_BRANCH_TOOL_NAME
+            ):
+                return await _handle_set_branch(message)
 
             response = await call_next(request)
 
