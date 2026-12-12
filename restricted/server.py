@@ -10,12 +10,7 @@ from datetime import datetime, timezone
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from restricted.extra_tools import (
-    SET_BRANCH_TOOL,
-    SET_BRANCH_TOOL_NAME,
-    set_project_branch,
-    validate_set_branch_args,
-)
+from restricted.extra_tools import EXTRA_TOOL_NAMES, EXTRA_TOOLS, call_extra_tool
 from restricted.mcp_compat import empty_resources_list_response, sanitize_tools_list_result
 from restricted.policy import McpPolicy, is_awx_override_header, load_policy
 
@@ -54,8 +49,8 @@ def _filter_tools_list_result(payload: dict[str, Any], policy: McpPolicy) -> dic
     tools = result.get("tools")
     if not isinstance(tools, list):
         return payload
-    if not any(t.get("name") == SET_BRANCH_TOOL_NAME for t in tools):
-        tools = [*tools, SET_BRANCH_TOOL]
+    present = {t.get("name") for t in tools}
+    tools = [*tools, *(t for t in EXTRA_TOOLS if t["name"] not in present)]
     filtered = policy.filter_tool_list(tools)
     new_payload = dict(payload)
     new_result = dict(result)
@@ -74,18 +69,13 @@ async def _read_json_body(request: Request) -> tuple[bytes, Optional[dict[str, A
         return body, None
 
 
-async def _handle_set_branch(message: dict[str, Any]) -> JSONResponse:
-    """Serve awx_project_set_branch locally (upstream has no such tool)."""
-    args = (message.get("params") or {}).get("arguments")
-    project_id, branch, error = validate_set_branch_args(args)
-    ok = False
-    if error is None:
-        try:
-            ok, text = await set_project_branch(project_id, branch)  # type: ignore[arg-type]
-        except Exception as exc:  # network/TLS errors
-            text = f"Request to AWX failed: {exc}"
-    else:
-        text = error
+async def _handle_extra_tool(message: dict[str, Any]) -> JSONResponse:
+    """Serve one of this image's own tools (upstream does not know them)."""
+    params = message.get("params") or {}
+    try:
+        ok, text = await call_extra_tool(str(params.get("name")), params.get("arguments"))
+    except Exception as exc:  # never leak a stack trace to the client
+        ok, text = False, f"Tool failed: {type(exc).__name__}"
     return JSONResponse(
         content={
             "jsonrpc": "2.0",
@@ -159,9 +149,9 @@ def install_restricted_middleware(app: Any, policy: McpPolicy, static_api_key: O
             if (
                 isinstance(message, dict)
                 and message.get("method") == "tools/call"
-                and (message.get("params") or {}).get("name") == SET_BRANCH_TOOL_NAME
+                and (message.get("params") or {}).get("name") in EXTRA_TOOL_NAMES
             ):
-                return await _handle_set_branch(message)
+                return await _handle_extra_tool(message)
 
             response = await call_next(request)
 

@@ -29,14 +29,24 @@ Default policy: AWX **read/inspect** tools + **`awx_project_update`** (SCM sync)
 
 `X-AWX-*` client override headers are stripped when `deny_awx_client_overrides: true` (default). Non-MCP `/api/*` HTTP surfaces are blocked.
 
-### `awx_project_set_branch` (opt-in, restricted mode only)
+### Extra tools (opt-in, restricted mode only)
 
-Upstream `awx_project_update` only syncs the project's current ref. This image adds `awx_project_set_branch(project_id, scm_branch)`, which PATCHes the project's `scm_branch` (branch, tag or commit; empty string resets to the default). It does not sync; call `awx_project_update` afterwards. The AWX user (`AWX_USERNAME` / `AWX_TOKEN`) needs the project **Admin** role, otherwise AWX answers 403. It is hidden and denied by default; enable it with:
+Upstream cannot change a project's branch or create templates with credentials, so this image adds three tools. They use the server's own AWX credentials, are hidden and denied by default, and are enabled one by one in `extra_allowed_tools`:
+
+| Tool | What it does | AWX role needed |
+|------|--------------|-----------------|
+| `awx_project_set_branch(project_id, scm_branch)` | PATCHes a project's `scm_branch` (branch, tag or commit; empty resets to default). Does not sync: call `awx_project_update` afterwards. | project Admin |
+| `awx_master_template_create(name, inventory, project, playbook, options?)` | Creates a **master** job template. The name must start with `_` (e.g. `_redis-cluster`); needs an inventory and a project, no credentials. | job template create in the project's organization |
+| `awx_account_template_create(name, inventory, project, playbook, machine_credential, vault_credential, notification_templates?, grant_execute_to?, options?)` | Creates an **account** job template (name must not start with `_`). Inventory, project, the machine (ssh) credential and the vault credential are required and must all belong to one organization. Optionally attaches notification templates to started/success/error and grants the account's API user the `execute` role. Rolls the template back if a later step fails. | job template create in the account organization, plus Use on the credentials |
+
+IDs are AWX IDs (look them up with `awx_projects_list`, `awx_inventories_list`, `awx_credentials_list`). `options` accepts `description`, `limit`, `job_tags`, `skip_tags`, `job_type`, `verbosity`, `forks`, `timeout`, `become_enabled`, `allow_simultaneous`, `extra_vars` and the `ask_*_on_launch` flags. Defaults match the existing templates: `allow_simultaneous` and ask variables/limit/tags/skip_tags on launch are true.
 
 ```yaml
 extra_allowed_tools:
   - awx_project_update
   - awx_project_set_branch
+  - awx_master_template_create
+  - awx_account_template_create
 ```
 
 Policy schema (see `policy.default.yaml`):
